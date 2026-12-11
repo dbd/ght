@@ -5,30 +5,34 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/charmbracelet/glamour"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/dbd/ght/components"
 	"github.com/dbd/ght/internal/api"
 )
 
+// RenderIssueDetail renders the issue so that no line is wider than width.
 func RenderIssueDetail(issue api.IssueResponse, width int) string {
+	// Boxes are given their inner width: lipgloss adds a border column on
+	// each side, and the box style pads one column inside each border.
+	boxWidth := width - 2
+	textWidth := boxWidth - 2
 	doc := strings.Builder{}
-	doc.WriteString(renderIssueHeader(issue))
+	doc.WriteString(renderIssueHeader(issue, width))
 	if issue.Milestone != nil {
 		doc.WriteString(renderMilestoneBanner(*issue.Milestone) + "\n")
 	}
-	body, err := renderMarkdown(issue.Body)
+	body, err := components.RenderMarkdown(issue.Body, textWidth)
 	if err != nil {
 		body = issue.Body
 	}
-	doc.WriteString(components.RenderBoxWithTitleCorner(issue.Author.Login, body, width, false, true) + "\n")
-	doc.WriteString(renderIssueTimeline(issue, width))
+	doc.WriteString(components.RenderBoxWithTitleCorner(issue.Author.Login, body, boxWidth, false, true) + "\n")
+	doc.WriteString(renderIssueTimeline(issue, boxWidth))
 	return doc.String()
 }
 
-func renderIssueHeader(issue api.IssueResponse) string {
+func renderIssueHeader(issue api.IssueResponse, width int) string {
 	doc := strings.Builder{}
-	doc.WriteString(components.PrTitleStyle.Render(issue.Title) + "\n")
+	doc.WriteString(components.PrTitleStyle.Width(width).Render(issue.Title) + "\n")
 
 	var stateColor lipgloss.Color
 	if issue.State == "OPEN" {
@@ -236,8 +240,4 @@ func formatAssignee(a api.Assignee) string {
 		return components.BoldStyle.Render(fmt.Sprintf("%s (%s)", a.User.Login, a.User.Name))
 	}
 	return ""
-}
-
-func renderMarkdown(body string) (string, error) {
-	return glamour.Render(body, "dark")
 }

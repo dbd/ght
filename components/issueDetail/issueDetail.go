@@ -63,7 +63,7 @@ func NewModel(issue api.IssueResponse, ctx *components.Context) *Model {
 	m.issue = issue
 	m.context = ctx
 	m.viewport = viewport.New(ctx.ViewportWidth, ctx.ViewportHeight-1)
-	m.viewport.SetContent(components.CenterInViewport(RenderIssueDetail(issue, ctx.DetailWidth), ctx.ViewportWidth, ctx.DetailWidth))
+	m.viewport.SetContent(m.renderContent())
 	m.viewport.YPosition = ctx.ViewportYPosition
 	m.inputDialog = *components.NewInputDialogModel(ctx, api.PullRequestResponse{})
 	m.ready = true
@@ -112,7 +112,7 @@ func (m Model) Update(msg tea.Msg) (components.Page, tea.Cmd) {
 	case api.IssueRefresh:
 		if msg.Error == nil {
 			m.issue = msg.Issue
-			m.viewport.SetContent(components.CenterInViewport(RenderIssueDetail(m.issue, m.context.DetailWidth), m.context.ViewportWidth, m.context.DetailWidth))
+			m.viewport.SetContent(m.renderContent())
 		} else {
 			m.context.StatusText = "Failed to refresh issue: " + msg.Error.Error()
 		}
@@ -174,11 +174,18 @@ func (m Model) Update(msg tea.Msg) (components.Page, tea.Cmd) {
 		}
 	}
 
-	m.viewport.SetContent(components.CenterInViewport(RenderIssueDetail(m.issue, m.context.DetailWidth), m.context.ViewportWidth, m.context.DetailWidth))
+	m.viewport.SetContent(m.renderContent())
 	v, vCmd := m.viewport.Update(msg)
 	m.viewport = v
 	cmds = append(cmds, vCmd)
 	return &m, tea.Batch(cmds...)
+}
+
+// renderContent renders the issue to fit the viewport, centred when the
+// viewport is wider than the configured detail width.
+func (m Model) renderContent() string {
+	width := m.context.DetailContentWidth()
+	return components.CenterInViewport(RenderIssueDetail(m.issue, width), m.context.ViewportWidth, width)
 }
 
 func (m Model) View() string {

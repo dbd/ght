@@ -83,3 +83,12 @@ type OpenMilestoneByNumber struct {
 type IssueSetupNeeded struct{}
 
 type IssueConfigCreated struct{}
+
+// DetailContentWidth is the outer width of a detail page's content: the
+// configured DetailWidth, shrunk to fit the viewport.
+func (c *Context) DetailContentWidth() int {
+	if c.ViewportWidth <= 0 {
+		return c.DetailWidth
+	}
+	return min(c.DetailWidth, c.ViewportWidth)
+}
