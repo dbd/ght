@@ -11,7 +11,6 @@ import (
 	"github.com/charmbracelet/bubbles/paginator"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/glamour"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/cli/go-gh/v2"
 	"github.com/dbd/ght/components"
@@ -81,7 +80,7 @@ func NewModel(pr api.PullRequestResponse, ctx *components.Context) *Model {
 	m.context = ctx
 	m.showComments = false
 	m.viewport = viewport.New(m.context.ViewportWidth, m.context.ViewportHeight-1)
-	m.viewport.SetContent(components.CenterInViewport(RenderPullRequestDetail(m.pullRequest, ctx.DetailWidth), ctx.ViewportWidth, ctx.DetailWidth))
+	m.viewport.SetContent(m.renderContent())
 	m.viewport.YPosition = m.context.ViewportYPosition
 	m.isInTextInput = false
 	m.ready = true
@@ -244,15 +243,25 @@ func (m Model) Update(msg tea.Msg) (components.Page, tea.Cmd) {
 			}
 		}
 	}
-	if m.paginator.Page == 0 {
-		m.viewport.SetContent(components.CenterInViewport(RenderPullRequestDetail(m.pullRequest, m.context.DetailWidth), m.context.ViewportWidth, m.context.DetailWidth))
-	} else {
-		m.viewport.SetContent(components.CenterInViewport(m.RenderPullDiff(), m.context.ViewportWidth, m.context.DetailWidth))
-	}
+	m.viewport.SetContent(m.renderContent())
 	v, vCmd := m.viewport.Update(msg)
 	m.viewport = v
 	cmds = append(cmds, vCmd, pCmd)
 	return &m, tea.Batch(cmds...)
+}
+
+// renderContent renders the current page (description or diff) to fit the
+// viewport, centred when the viewport is wider than the configured detail
+// width.
+func (m Model) renderContent() string {
+	width := m.context.DetailContentWidth()
+	var content string
+	if m.paginator.Page == 0 {
+		content = RenderPullRequestDetail(m.pullRequest, width)
+	} else {
+		content = m.RenderPullDiff(width)
+	}
+	return components.CenterInViewport(content, m.context.ViewportWidth, width)
 }
 
 func (m Model) View() string {
@@ -286,7 +295,13 @@ func (m Model) View() string {
 	return body
 }
 
-func (m Model) RenderPullDiff() string {
+// RenderPullDiff renders the diff so that no box is wider than width.
+func (m Model) RenderPullDiff(width int) string {
+	// Boxes are given their inner width: lipgloss adds a border column on
+	// each side, and the box style pads one column inside each border.
+	boxWidth := width - 2
+	// Inline review comments are boxes nested inside a file's box.
+	commentWidth := min(80, boxWidth-4)
 	files := utils.ParseDiffText(m.diff)
 	doc := strings.Builder{}
 	rtm := m.pullRequest.ReviewThreads.GetPRCommentsMap()
@@ -321,7 +336,7 @@ func (m Model) RenderPullDiff() string {
 						if _, ok := rtm[file.Path][side]; ok {
 							for lrange, comments := range rtm[file.Path][side] {
 								if lrange.EndLine == lr {
-									body.WriteString(components.RenderBoxWithTitle(comments[0].Author.Login, comments[0].Body, 80))
+									body.WriteString(components.RenderBoxWithTitle(comments[0].Author.Login, comments[0].Body, commentWidth))
 									body.WriteString("\n")
 								}
 							}
@@ -331,20 +346,27 @@ func (m Model) RenderPullDiff() string {
 			}
 			body.WriteString("\n--------------------------------------\n")
 		}
-		doc.WriteString(components.RenderBoxWithTitle(header.String(), body.String(), m.context.DetailWidth))
+		doc.WriteString(components.RenderBoxWithTitle(header.String(), body.String(), boxWidth))
 		doc.WriteString("\n")
 	}
 	return doc.String()
 }
+// RenderPullRequestDetail renders the pull request so that no line is wider
+// than width.
 func RenderPullRequestDetail(pr api.PullRequestResponse, width int) string {
+	// Boxes are given their inner width: lipgloss adds a border column on
+	// each side, and the box style pads one column inside each border.
+	boxWidth := width - 2
+	textWidth := boxWidth - 2
 	doc := strings.Builder{}
-	doc.WriteString(formatHeader(pr))
-	body, err := glamour.Render(pr.Body, "dark")
+	header := strings.TrimSuffix(formatHeader(pr), "\n")
+	doc.WriteString(lipgloss.NewStyle().Width(width).Render(header) + "\n")
+	body, err := components.RenderMarkdown(pr.Body, textWidth)
 	if err != nil {
 		body = "ERROR"
 	}
-	doc.WriteString(components.RenderBoxWithTitleCorner(pr.Author.Login, body, width, false, true) + "\n")
-	doc.WriteString(renderTimeline(pr, width))
+	doc.WriteString(components.RenderBoxWithTitleCorner(pr.Author.Login, body, boxWidth, false, true) + "\n")
+	doc.WriteString(renderTimeline(pr, boxWidth))
 	return doc.String()
 }
 
