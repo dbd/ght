@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/acarl005/stripansi"
+	"github.com/charmbracelet/glamour"
 	"github.com/charmbracelet/lipgloss"
 )
 
@@ -107,4 +108,21 @@ func RenderColoredText(text, cs string) string {
 	}
 	s := lipgloss.NewStyle().Foreground(c).Render(text)
 	return s
+}
+
+// RenderMarkdown renders markdown with lines wrapped to width columns.
+func RenderMarkdown(body string, width int) (string, error) {
+	// The dark style indents the document by two columns on each side. The
+	// boxes markdown is rendered into already pad their content, so drop it.
+	style := glamour.DarkStyleConfig
+	var margin uint
+	style.Document.Margin = &margin
+	r, err := glamour.NewTermRenderer(
+		glamour.WithStyles(style),
+		glamour.WithWordWrap(width),
+	)
+	if err != nil {
+		return "", err
+	}
+	return r.Render(body)
 }
