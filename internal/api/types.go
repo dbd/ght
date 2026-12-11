@@ -442,6 +442,21 @@ type IssueResponse struct {
 	Milestone     *IssueMilestone
 	TimelineItems IssueTimelineItems `graphql:"timelineItems(first: 30)"`
 	Comments      IssueComments      `graphql:"comments(last: 20, orderBy: { field: UPDATED_AT, direction: DESC })"`
+	BlockedBy     IssueRefs          `graphql:"blockedBy(first: 20)"`
+	Blocking      IssueRefs          `graphql:"blocking(first: 20)"`
+}
+
+// IssueRefs is a list of issues linked from another issue, such as the
+// issues it is blocked by.
+type IssueRefs struct {
+	Nodes []IssueRef
+}
+
+type IssueRef struct {
+	Number     int64
+	Title      string
+	State      string
+	Repository Repository
 }
 
 type IssueMilestone struct {

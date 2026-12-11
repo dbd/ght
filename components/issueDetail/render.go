@@ -6,18 +6,46 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/dbd/ght/components"
 	"github.com/dbd/ght/internal/api"
 )
 
-// RenderIssueDetail renders the issue so that no line is wider than width.
-func RenderIssueDetail(issue api.IssueResponse, width int) string {
+// relation is a list of issues linked from the issue shown.
+type relation int
+
+const (
+	relationNone relation = iota
+	relationBlockedBy
+	relationBlocking
+)
+
+// highlight picks one linked issue to highlight in the header.
+type highlight struct {
+	relation relation
+	index    int
+}
+
+// relatedIssues returns the issues linked from issue by r.
+func relatedIssues(issue api.IssueResponse, r relation) []api.IssueRef {
+	switch r {
+	case relationBlockedBy:
+		return issue.BlockedBy.Nodes
+	case relationBlocking:
+		return issue.Blocking.Nodes
+	}
+	return nil
+}
+
+// RenderIssueDetail renders the issue so that no line is wider than width,
+// with the linked issue hl picks highlighted.
+func RenderIssueDetail(issue api.IssueResponse, width int, hl highlight) string {
 	// Boxes are given their inner width: lipgloss adds a border column on
 	// each side, and the box style pads one column inside each border.
 	boxWidth := width - 2
 	textWidth := boxWidth - 2
 	doc := strings.Builder{}
-	doc.WriteString(renderIssueHeader(issue, width))
+	doc.WriteString(renderIssueHeader(issue, width, hl))
 	if issue.Milestone != nil {
 		doc.WriteString(renderMilestoneBanner(*issue.Milestone) + "\n")
 	}
@@ -30,7 +58,7 @@ func RenderIssueDetail(issue api.IssueResponse, width int) string {
 	return doc.String()
 }
 
-func renderIssueHeader(issue api.IssueResponse, width int) string {
+func renderIssueHeader(issue api.IssueResponse, width int, hl highlight) string {
 	doc := strings.Builder{}
 	doc.WriteString(components.PrTitleStyle.Width(width).Render(issue.Title) + "\n")
 
@@ -57,6 +85,14 @@ func renderIssueHeader(issue api.IssueResponse, width int) string {
 			names = append(names, components.BoldStyle.Render(a.Login))
 		}
 		doc.WriteString("Assignees: " + strings.Join(names, ", ") + "\n")
+	}
+
+	for _, r := range []relation{relationBlockedBy, relationBlocking} {
+		selected := -1
+		if hl.relation == r {
+			selected = hl.index
+		}
+		doc.WriteString(renderRelation(issue, r, selected, width))
 	}
 
 	return doc.String()
@@ -240,4 +276,54 @@ func formatAssignee(a api.Assignee) string {
 		return components.BoldStyle.Render(fmt.Sprintf("%s (%s)", a.User.Login, a.User.Name))
 	}
 	return ""
+}
+
+// renderRelation renders the issues linked by r, one per line, with the
+// issue at index selected highlighted. It renders nothing if there are none.
+func renderRelation(issue api.IssueResponse, r relation, selected, width int) string {
+	refs := relatedIssues(issue, r)
+	if len(refs) == 0 {
+		return ""
+	}
+	var label, hint string
+	switch r {
+	case relationBlockedBy:
+		label, hint = "Blocked by", "[B]"
+	case relationBlocking:
+		label, hint = "Blocking", "[b]"
+	}
+	// "Blocked by [B] " is the widest label; later lines are indented to it.
+	label = fmt.Sprintf("%-10s %s ", label, components.RenderColoredText(hint, "blue"))
+	indent := strings.Repeat(" ", lipgloss.Width(label))
+	textWidth := max(width-lipgloss.Width(label), 1)
+
+	doc := strings.Builder{}
+	for i, ref := range refs {
+		if i == 0 {
+			doc.WriteString(label)
+		} else {
+			doc.WriteString(indent)
+		}
+		number := fmt.Sprintf("#%d", ref.Number)
+		if ref.Repository.NameWithOwner != issue.Repository.NameWithOwner {
+			number = ref.Repository.NameWithOwner + number
+		}
+		title := ansi.Truncate(" "+ref.Title, max(textWidth-lipgloss.Width(number), 0), "…")
+		if i == selected {
+			doc.WriteString(highlightStyle.Render(number + title))
+		} else {
+			doc.WriteString(lipgloss.NewStyle().Foreground(issueStateColor(ref.State)).Render(number) + title)
+		}
+		doc.WriteString("\n")
+	}
+	return doc.String()
+}
+
+var highlightStyle = lipgloss.NewStyle().Reverse(true)
+
+func issueStateColor(state string) lipgloss.Color {
+	if state == "OPEN" {
+		return components.Green
+	}
+	return components.Grey
 }

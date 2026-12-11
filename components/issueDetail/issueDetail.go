@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/dbd/ght/components"
+	"github.com/dbd/ght/components/issueSearch"
 	"github.com/dbd/ght/internal/api"
 	"github.com/dbd/ght/utils"
 	"golang.org/x/term"
@@ -25,6 +26,14 @@ type Model struct {
 	isInTextInput bool
 	// inputMode tracks what the current input dialog is for
 	inputMode string // "comment" or "assignee"
+	// highlight is the linked issue highlighted with B or b, opened with enter.
+	highlight highlight
+}
+
+// openIssueFailed reports that a linked issue could not be fetched to open it.
+type openIssueFailed struct {
+	ref string
+	err error
 }
 
 var (
@@ -48,9 +57,22 @@ var (
 		key.WithKeys("o"),
 		key.WithHelp("o", "open in browser"))
 
+	highlightBlockedBy = key.NewBinding(
+		key.WithKeys("B"),
+		key.WithHelp("B", "highlight next blocked-by issue"))
+
+	highlightBlocking = key.NewBinding(
+		key.WithKeys("b"),
+		key.WithHelp("b", "highlight next blocking issue"))
+
+	openHighlighted = key.NewBinding(
+		key.WithKeys("enter"),
+		key.WithHelp("enter", "open highlighted issue"))
+
 	fullHelp = [][]key.Binding{
 		{components.DefaultKeyMap.Up, components.DefaultKeyMap.Down, openMilestone},
 		{openComment, openAddAssignee, closeIssue, openBrowser},
+		{highlightBlockedBy, highlightBlocking, openHighlighted},
 	}
 )
 
@@ -63,6 +85,10 @@ func NewModel(issue api.IssueResponse, ctx *components.Context) *Model {
 	m.issue = issue
 	m.context = ctx
 	m.viewport = viewport.New(ctx.ViewportWidth, ctx.ViewportHeight-1)
+	// b highlights blocking issues, so it no longer pages up.
+	m.viewport.KeyMap.PageUp = key.NewBinding(
+		key.WithKeys("pgup"),
+		key.WithHelp("pgup", "page up"))
 	m.viewport.SetContent(m.renderContent())
 	m.viewport.YPosition = ctx.ViewportYPosition
 	m.inputDialog = *components.NewInputDialogModel(ctx, api.PullRequestResponse{})
@@ -110,6 +136,10 @@ func (m Model) Update(msg tea.Msg) (components.Page, tea.Cmd) {
 
 	switch msg := msg.(type) {
 	case api.IssueRefresh:
+		// Refreshes are sent to every tab; only take this issue's.
+		if msg.Error == nil && msg.Issue.ID != m.issue.ID {
+			break
+		}
 		if msg.Error == nil {
 			m.issue = msg.Issue
 			m.viewport.SetContent(m.renderContent())
@@ -136,8 +166,21 @@ func (m Model) Update(msg tea.Msg) (components.Page, tea.Cmd) {
 		} else {
 			m.context.StatusText = fmt.Sprintf("Failed to update issue state: %v", msg.Error)
 		}
+	case openIssueFailed:
+		m.context.StatusText = fmt.Sprintf("Failed to open %s: %v", msg.ref, msg.err)
 	case tea.KeyMsg:
 		switch {
+		case key.Matches(msg, highlightBlockedBy):
+			m.cycleHighlight(relationBlockedBy)
+		case key.Matches(msg, highlightBlocking):
+			m.cycleHighlight(relationBlocking)
+		case key.Matches(msg, openHighlighted):
+			if ref, ok := m.highlightedIssue(); ok {
+				m.highlight = highlight{}
+				cmds = append(cmds, m.openIssue(ref))
+			}
+		case msg.String() == "esc":
+			m.highlight = highlight{}
 		case key.Matches(msg, openMilestone):
 			if m.issue.Milestone != nil {
 				return &m, func() tea.Msg {
@@ -185,7 +228,50 @@ func (m Model) Update(msg tea.Msg) (components.Page, tea.Cmd) {
 // viewport is wider than the configured detail width.
 func (m Model) renderContent() string {
 	width := m.context.DetailContentWidth()
-	return components.CenterInViewport(RenderIssueDetail(m.issue, width), m.context.ViewportWidth, width)
+	return components.CenterInViewport(RenderIssueDetail(m.issue, width, m.highlight), m.context.ViewportWidth, width)
+}
+
+// cycleHighlight highlights the next issue linked by r, starting from the
+// first if another list was highlighted.
+func (m *Model) cycleHighlight(r relation) {
+	n := len(relatedIssues(m.issue, r))
+	if n == 0 {
+		if r == relationBlockedBy {
+			m.context.StatusText = "Not blocked by any issues"
+		} else {
+			m.context.StatusText = "Not blocking any issues"
+		}
+		return
+	}
+	if m.highlight.relation == r {
+		m.highlight.index = (m.highlight.index + 1) % n
+	} else {
+		m.highlight = highlight{relation: r}
+	}
+	// The linked issues are in the header.
+	m.viewport.GotoTop()
+}
+
+// highlightedIssue returns the highlighted linked issue, if any.
+func (m Model) highlightedIssue() (api.IssueRef, bool) {
+	refs := relatedIssues(m.issue, m.highlight.relation)
+	if m.highlight.index >= len(refs) {
+		return api.IssueRef{}, false
+	}
+	return refs[m.highlight.index], true
+}
+
+// openIssue fetches the linked issue ref and opens it in a new tab.
+func (m Model) openIssue(ref api.IssueRef) tea.Cmd {
+	name := fmt.Sprintf("%s#%d", ref.Repository.NameWithOwner, ref.Number)
+	m.context.StatusText = "Opening " + name + "..."
+	return func() tea.Msg {
+		issue, err := api.GetIssue(ref.Repository.NameWithOwner, ref.Number)
+		if err != nil {
+			return openIssueFailed{ref: name, err: err}
+		}
+		return issueSearch.OpenIssue{Issue: issue}
+	}
 }
 
 func (m Model) View() string {
