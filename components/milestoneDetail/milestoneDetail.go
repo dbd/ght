@@ -71,7 +71,7 @@ func getIssueColumns(maxWidth int) []table.Column {
 }
 
 func newIssueTable(ctx *components.Context) table.Model {
-	columns := getIssueColumns(min(ctx.ViewportWidth, ctx.DetailWidth))
+	columns := getIssueColumns(ctx.DetailContentWidth())
 	t := table.New(
 		table.WithColumns(columns),
 		table.WithFocused(false),
@@ -114,6 +114,7 @@ func (m Model) Update(msg tea.Msg) (components.Page, tea.Cmd) {
 			}
 			m.table.SetRows(rows)
 			m.table.Focus()
+			m.resizeTable()
 		} else {
 			m.context.StatusText = "Failed to load milestone: " + msg.Error.Error()
 		}
@@ -121,16 +122,7 @@ func (m Model) Update(msg tea.Msg) (components.Page, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.viewport.Width = m.context.ViewportWidth
 		m.viewport.Height = m.context.ViewportHeight - 1
-		tableWidth := min(m.context.ViewportWidth, m.context.DetailWidth)
-		if m.table.Width() != tableWidth {
-			m.table.SetWidth(tableWidth)
-			m.table.SetColumns(getIssueColumns(tableWidth))
-		}
-		tableH := m.context.ViewportHeight - headerLines - 2
-		if tableH < 3 {
-			tableH = 3
-		}
-		m.table.SetHeight(tableH)
+		m.resizeTable()
 		t, cmd := m.table.Update(msg)
 		m.table = t
 		cmds = append(cmds, cmd)
@@ -158,21 +150,31 @@ func (m Model) Update(msg tea.Msg) (components.Page, tea.Cmd) {
 	return &m, tea.Batch(cmds...)
 }
 
-// headerLines is the approximate number of lines in the milestone header.
-const headerLines = 6
+// resizeTable fits the issue table to the viewport, below the milestone
+// header.
+func (m *Model) resizeTable() {
+	width := m.context.DetailContentWidth()
+	if m.table.Width() != width {
+		m.table.SetWidth(width)
+		m.table.SetColumns(getIssueColumns(width))
+	}
+	// The header is followed by a newline in renderContent.
+	headerLines := lipgloss.Height(renderMilestoneHeader(m.milestone, width) + "\n")
+	m.table.SetHeight(max(m.context.ViewportHeight-headerLines-2, 3))
+}
 
 func (m Model) renderContent() string {
 	if !m.loaded {
 		return fetchingStatus
 	}
 	doc := strings.Builder{}
-	doc.WriteString(renderMilestoneHeader(m.milestone) + "\n")
+	doc.WriteString(renderMilestoneHeader(m.milestone, m.context.DetailContentWidth()) + "\n")
 	doc.WriteString(m.table.View())
 	return doc.String()
 }
 
 func (m Model) View() string {
-	m.viewport.SetContent(components.CenterInViewport(m.renderContent(), m.context.ViewportWidth, m.context.DetailWidth))
+	m.viewport.SetContent(components.CenterInViewport(m.renderContent(), m.context.ViewportWidth, m.context.DetailContentWidth()))
 	body := m.viewport.View()
 	if m.showHelp {
 		width, height, _ := term.GetSize(int(os.Stdout.Fd()))
@@ -183,9 +185,11 @@ func (m Model) View() string {
 	return body
 }
 
-func renderMilestoneHeader(ms api.MilestoneResponse) string {
+// renderMilestoneHeader renders the milestone's title, state, description
+// and progress, wrapped to width.
+func renderMilestoneHeader(ms api.MilestoneResponse, width int) string {
 	doc := strings.Builder{}
-	doc.WriteString(components.PrTitleStyle.Render(ms.Title) + "\n")
+	doc.WriteString(components.PrTitleStyle.Width(width).Render(ms.Title) + "\n")
 
 	var stateColor lipgloss.Color
 	if ms.State == "OPEN" {
@@ -202,19 +206,21 @@ func renderMilestoneHeader(ms api.MilestoneResponse) string {
 	doc.WriteString(fmt.Sprintf("%s%s\n", state, due))
 
 	if ms.Description != "" {
-		doc.WriteString(ms.Description + "\n")
+		doc.WriteString(lipgloss.NewStyle().Width(width).Render(ms.Description) + "\n")
 	}
 
 	open := ms.OpenIssues.TotalCount
 	closed := ms.ClosedIssues.TotalCount
 	total := open + closed
-	doc.WriteString(renderProgressBar(closed, total) + fmt.Sprintf(" %d/%d closed\n", closed, total))
+	count := fmt.Sprintf(" %d/%d closed", closed, total)
+	// The bar is up to 20 cells, shrunk to fit beside its brackets and count.
+	barWidth := min(20, max(width-lipgloss.Width(count)-2, 1))
+	doc.WriteString(renderProgressBar(closed, total, barWidth) + count + "\n")
 	doc.WriteString("\n")
 	return doc.String()
 }
 
-func renderProgressBar(done, total int) string {
-	const width = 20
+func renderProgressBar(done, total, width int) string {
 	if total == 0 {
 		bar := strings.Repeat("░", width)
 		return "[" + lipgloss.NewStyle().Foreground(components.Grey).Render(bar) + "]"
