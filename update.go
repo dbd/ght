@@ -97,9 +97,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case issueSearch.OpenIssue:
 		// Switch to issue mode if needed
 		m.mode = "issue"
-		for _, t := range m.issueTabs {
+		m.context.StatusText = ""
+		for i, t := range m.issueTabs {
 			if t.Name == msg.Issue.Title {
-				m.issueActiveTab = len(m.issueTabs) - 1
+				m.issueActiveTab = i
 				m.focused = true
 				return m, nil
 			}
