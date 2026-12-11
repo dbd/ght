@@ -22,6 +22,10 @@ type Model struct {
 	table      table.Model
 	showHelp   bool
 	focused    bool
+	rows       []table.Row
+	hscroll    components.HScroll
+	// layoutWidth is the viewport width the columns were last fitted to.
+	layoutWidth int
 }
 
 var openMilestone = key.NewBinding(
@@ -30,7 +34,8 @@ var openMilestone = key.NewBinding(
 
 var (
 	fullHelp = [][]key.Binding{
-		{components.DefaultKeyMap.Up, components.DefaultKeyMap.Down, components.DefaultKeyMap.Enter, openMilestone},
+		{components.DefaultKeyMap.Up, components.DefaultKeyMap.Down, components.ScrollLeftHelp, components.ScrollRightHelp},
+		{components.DefaultKeyMap.Enter, openMilestone},
 		{components.DefaultKeyMap.Close, components.DefaultKeyMap.Exit},
 	}
 	fetchingStatus = "Fetching milestones..."
@@ -48,36 +53,42 @@ func (m Model) Init() tea.Cmd {
 	return api.GetMilestonesCmd(m.repo)
 }
 
-func getColumns(maxWidth int) []table.Column {
-	fixed := []table.Column{
+const titleCol = 0
+
+// getColumns returns the table columns. The Title column's width is set by
+// components.FitTableColumns.
+func getColumns() []table.Column {
+	return []table.Column{
+		{Title: "Title"},
 		{Title: "Number", Width: 8},
 		{Title: "State", Width: 8},
 		{Title: "Due Date", Width: 12},
 		{Title: "Open", Width: 6},
 		{Title: "Closed", Width: 6},
 	}
-	used := 0
-	for _, c := range fixed {
-		used += c.Width
-	}
-	titleWidth := maxWidth - used
-	if titleWidth < 10 {
-		titleWidth = 10
-	}
-	columns := []table.Column{{Title: "Title", Width: titleWidth}}
-	columns = append(columns, fixed...)
-	return columns
 }
 
 func newEmptyTable(ctx *components.Context) table.Model {
 	maxWidth, _, _ := term.GetSize(int(os.Stdout.Fd()))
-	columns := getColumns(maxWidth)
+	columns, width := components.FitTableColumns(getColumns(), nil, titleCol, maxWidth)
 	t := table.New(
 		table.WithColumns(columns),
+		table.WithWidth(width),
 		table.WithFocused(true),
 		table.WithHeight(ctx.ViewportHeight),
 	)
 	return t
+}
+
+// layout fits the columns to the viewport and the loaded rows, so the Title
+// column is wide enough for the longest title and the table can scroll
+// horizontally.
+func (m *Model) layout() {
+	columns, width := components.FitTableColumns(getColumns(), m.rows, titleCol, m.context.ViewportWidth)
+	m.table.SetColumns(columns)
+	m.table.SetWidth(width)
+	m.hscroll.Clamp(width, m.context.ViewportWidth)
+	m.layoutWidth = m.context.ViewportWidth
 }
 
 func (m Model) Update(msg tea.Msg) (components.Page, tea.Cmd) {
@@ -106,6 +117,8 @@ func (m Model) Update(msg tea.Msg) (components.Page, tea.Cmd) {
 				})
 			}
 			m.table.SetRows(rows)
+			m.rows = rows
+			m.layout()
 		}
 	case tea.KeyMsg:
 		switch {
@@ -115,13 +128,12 @@ func (m Model) Update(msg tea.Msg) (components.Page, tea.Cmd) {
 			if m.table.Cursor() == 0 {
 				cmds = append(cmds, m.Blur)
 			}
+		case key.Matches(msg, m.context.KeyMap.Left), key.Matches(msg, m.context.KeyMap.Right):
+			m.hscroll.Update(msg, m.context.KeyMap, m.table.Width(), m.context.ViewportWidth)
 		}
 	}
-	if m.table.Width() != m.context.ViewportWidth {
-		maxWidth := m.context.ViewportWidth
-		m.table.SetWidth(maxWidth)
-		columns := getColumns(maxWidth)
-		m.table.SetColumns(columns)
+	if m.layoutWidth != m.context.ViewportWidth {
+		m.layout()
 	}
 	t, cmd := m.table.Update(msg)
 	m.table = t
@@ -132,7 +144,7 @@ func (m Model) Update(msg tea.Msg) (components.Page, tea.Cmd) {
 func (m Model) View() string {
 	doc := strings.Builder{}
 	doc.WriteString(components.BoxBorderStyle.Width(m.context.ViewportWidth-2).Align(lipgloss.Left).Render("Milestones: "+m.repo) + "\n")
-	doc.WriteString(m.table.View())
+	doc.WriteString(m.hscroll.View(m.table.View(), m.context.ViewportWidth))
 	body := doc.String()
 	if m.showHelp {
 		width, height, _ := term.GetSize(int(os.Stdout.Fd()))
