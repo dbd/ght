@@ -31,6 +31,9 @@ func NewReviewDialogModel(ctx *Context, pr api.PullRequestResponse) *ReviewDialo
 	ta := textarea.New()
 	ta.Placeholder = "Write a comment..."
 	ta.ShowLineNumbers = false
+	// The defaults (400 chars, 99 lines) truncate pastes and then block typing.
+	ta.CharLimit = 0
+	ta.MaxHeight = 0
 	ta.SetWidth(50)
 	ta.SetHeight(5)
 
